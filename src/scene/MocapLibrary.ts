@@ -296,29 +296,54 @@ const normBone = (n: string) => n.replace(/^mixamorig:?/, '');
  * 두 리그의 휴지 회전 규약이 다를 수 있어서(예: 다리 본이 Z축 180° 뒤집힌 경우) 값을 그대로 복사하지 않고
  * "휴지 대비 변화량"으로 옮긴다: q_target = R_target · R_source⁻¹ · q_anim  (둘 다 T-포즈라는 가정, R이 같으면 항등)
  */
+/**
+ * 외부 클립의 본 이름(mixamorig:X / mixamorigX / X)을 우리 스켈레톤 본 이름으로 바꾸고 회전 트랙만 남긴다(이동은 안무 코드가 담당).
+ * 두 리그의 휴지 월드 축 규약이 다를 수 있어서(예: DeepMotion GLB는 다리 본이 Z축 180° 뒤집히고 어깨가 90° 회전됨)
+ * 부모·자식 월드 휴지 회전을 모두 고려한 공액 변환으로 옮긴다:
+ *   q_target(b) = [W_target(parent)⁻¹ · W_source(parent)] · q_anim(b) · [W_source(b)⁻¹ · W_target(b)]
+ */
 function remapToTarget(
   clip: THREE.AnimationClip,
   targetBones: THREE.Object3D[],
-  sourceRest: Map<string, THREE.Quaternion>
+  sourceWorldRest: Map<string, THREE.Quaternion>,
+  targetWorldRest: Map<string, THREE.Quaternion>
 ): THREE.AnimationClip {
   const byNorm = new Map(targetBones.map((b) => [normBone(b.name), b]));
   const tracks: THREE.KeyframeTrack[] = [];
   const qa = new THREE.Quaternion();
-  const rel = new THREE.Quaternion();
+  const left = new THREE.Quaternion();
+  const right = new THREE.Quaternion();
+  const wSp = new THREE.Quaternion();
+  const wTp = new THREE.Quaternion();
   for (const t of clip.tracks) {
     const m = /^(?:\.bones\[)?([^\].]+)\]?\.quaternion$/.exec(t.name);
     if (!m) continue;
     const key = normBone(m[1].replace(/^mixamorig:?/, 'mixamorig'));
     const target = byNorm.get(key);
     if (!target) continue;
-    const rs = sourceRest.get(key);
-    // R_target · R_source⁻¹ (소스 휴지를 모르면 그대로 복사)
-    if (rs) rel.copy(rs).invert().premultiply(target.quaternion);
-    else rel.identity();
+    const wS = sourceWorldRest.get(key);
+    const wT = targetWorldRest.get(key);
+    const parentKey = target.parent ? normBone(target.parent.name) : '';
+    const hasParent = Boolean(parentKey && sourceWorldRest.has(parentKey) && targetWorldRest.has(parentKey));
+    if (wS && wT) {
+      if (hasParent) {
+        wSp.copy(sourceWorldRest.get(parentKey)!);
+        wTp.copy(targetWorldRest.get(parentKey)!);
+        left.copy(wTp).invert().multiply(wSp);
+      } else {
+        left.identity();
+      }
+      right.copy(wS).invert().multiply(wT);
+    } else {
+      left.identity();
+      right.identity();
+    }
     const out = new Float32Array(t.values.length);
     for (let i = 0; i < t.values.length; i += 4) {
       qa.set(t.values[i], t.values[i + 1], t.values[i + 2], t.values[i + 3]);
-      if (rs) qa.premultiply(rel);
+      if (wS && wT) {
+        qa.premultiply(left).multiply(right);
+      }
       out[i] = qa.x;
       out[i + 1] = qa.y;
       out[i + 2] = qa.z;
@@ -332,6 +357,7 @@ function remapToTarget(
 async function loadBalletOverrides(
   clips: Record<MocapClipId, THREE.AnimationClip>,
   baseSpeed: Partial<Record<MocapClipId, number>>,
+  targetRoot: THREE.Object3D,
   targetBones: THREE.Object3D[]
 ): Promise<void> {
   let list: BalletOverride[];
@@ -342,6 +368,14 @@ async function loadBalletOverrides(
     return; // manifest 없음(개발 서버는 index.html을 돌려줘서 JSON 파싱이 실패) → 기존 클립 유지
   }
   if (!Array.isArray(list)) return;
+
+  targetRoot.updateMatrixWorld(true);
+  const targetWorldRest = new Map<string, THREE.Quaternion>();
+  for (const b of targetBones) {
+    const q = new THREE.Quaternion();
+    b.getWorldQuaternion(q);
+    targetWorldRest.set(normBone(b.name), q);
+  }
 
   for (const e of list) {
     try {
@@ -358,14 +392,19 @@ async function loadBalletOverrides(
         root = g.scene;
         anims = g.animations;
       }
-      const sourceRest = new Map<string, THREE.Quaternion>();
+      root.updateMatrixWorld(true);
+      const sourceWorldRest = new Map<string, THREE.Quaternion>();
       root.traverse((o) => {
-        if (o.name) sourceRest.set(normBone(o.name), o.quaternion.clone());
+        if (o.name) {
+          const q = new THREE.Quaternion();
+          o.getWorldQuaternion(q);
+          sourceWorldRest.set(normBone(o.name), q);
+        }
       });
       let clip = (e.clip ? anims.find((a) => a.name === e.clip) : undefined) ?? anims[0];
       if (!clip) throw new Error('애니메이션이 없음');
       if (e.trim) clip = THREE.AnimationUtils.subclip(clip, clip.name, Math.round(e.trim[0] * 30), Math.round(e.trim[1] * 30), 30);
-      const mapped = remapToTarget(clip, targetBones, sourceRest);
+      const mapped = remapToTarget(clip, targetBones, sourceWorldRest, targetWorldRest);
       if (mapped.tracks.length < 10) throw new Error(`본이 ${mapped.tracks.length}개만 매칭됨(Mixamo 리그로 내보냈는지 확인)`);
       clips[e.replaces] = makeSeamlessLoopClip(smoothClipMotion(mapped, 2), 0.35);
       clips[e.replaces].name = e.replaces;
@@ -454,7 +493,7 @@ export async function loadNutcrackerMocapRig(): Promise<LoadedMocapRig> {
   };
 
   const baseSpeed: Partial<Record<MocapClipId, number>> = {};
-  await loadBalletOverrides(clips, baseSpeed, tempSkin.skeleton.bones);
+  await loadBalletOverrides(clips, baseSpeed, tempClone, tempSkin.skeleton.bones);
 
   return { baseModel, clips, baseSpeed };
 }

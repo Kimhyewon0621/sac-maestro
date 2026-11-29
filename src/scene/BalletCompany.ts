@@ -256,13 +256,13 @@ export function buildBalletCompany(mocap: LoadedMocapRig): BalletCompanyRig {
     const blend = 1 - Math.exp(-24 * dt);
     for (const d of allDancers) {
       if (!d.root.visible) continue;
-      d.yaw = dampAngle(d.yaw, d.targetYaw, 7, dt);
+      d.yaw = dampAngle(d.yaw, d.targetYaw, 4.5, dt);
       d.root.position.set(d.x, d.y, d.z);
       d.root.rotation.y = d.yaw + d.spin + d.jumpSpin;
 
       const act = d.actions[d.activeClip];
-      // 군무 마스터 클락: 같은 클립·같은 속도·같은 곡 시간 → 위상 오차 0
-      if (d.syncTime !== null) act.time = (d.syncTime * act.timeScale) % act.getClip().duration;
+      // 군무 마스터 클락: 곡 시간 기준으로 위상을 고정(프레임마다 변하는 timeScale을 곱하면 시간이 튄다)
+      if (d.syncTime !== null) act.time = d.syncTime % act.getClip().duration;
 
       d.mixer.update(dt);
       applyPoseLayer(d.pose, d.actions, d.epSign, dt, d.root.quaternion, d.procParams);
@@ -386,24 +386,24 @@ export function buildBalletCompany(mocap: LoadedMocapRig): BalletCompanyRig {
         const holdClip: MocapClipId = b.clip === 'ballet_grand_jete' ? 'idle' : b.clip;
 
         if (wantProc) {
-          switchClip(d, 'idle', 0.1, 1, wantProc === 'jump' ? 0.1 : 0.45);
+          switchClip(d, 'idle', 0.22, 1, wantProc === 'jump' ? 0.14 : 0.45);
         } else if (b.sync && f.arrived) {
           // 대형 안: 같은 곡 시간 기준 위상 동기. 단 재생 속도는 "실제 이동 속도"에 맞춘다(대형 속도 상수로 걸으면 느려지는 구간에서 발이 미끄러진다).
           // 실제로 안 움직이면(≤0.15 m/s) 걷기 대신 서기 — 제자리에서 다리만 놀리거나 고정 자세로 미끄러지지 않게.
           if (d.isLocomoting) {
-            switchClip(d, 'walk', 0.1, clamp(f.speed / walkBase, 0.2, 2.5));
+            switchClip(d, 'walk', 0.28, clamp(f.speed / walkBase, 0.45, 2.0), 0.32);
             d.syncTime = masterTime;
           } else {
-            switchClip(d, 'idle', 0.1, 1);
+            switchClip(d, 'idle', 0.3, 1, 0.35);
           }
         } else if (d.isLocomoting) {
           // 발 미끄러짐 최소화: 재생 속도 = 실제 이동 속도 / 클립 기준 속도
           const clip: MocapClipId = f.speed > 2.2 ? 'run' : 'walk';
-          const ts = clamp(f.speed / (clip === 'run' ? runBase : walkBase), 0.2, 2.5);
-          switchClip(d, clip, 0.1, ts);
+          const ts = clamp(f.speed / (clip === 'run' ? runBase : walkBase), 0.45, 2.0);
+          switchClip(d, clip, 0.28, ts, 0.32);
         } else {
-          // 정지: 이동 클립을 즉시(페이드 0) 내려서 제자리걸음을 막는다
-          switchClip(d, holdClip, stopped ? 0 : 0.1, 0.96);
+          // 정지: 부드러운 0.28초 크로스페이드로 전환(1프레임 스냅 제거)
+          switchClip(d, holdClip, stopped ? 0.28 : 0.22, 0.96, 0.35);
         }
 
         // 프로시저럴 가중치: 피루엣·아라베스크 0.3초, 점프 0.12초 램프(적용은 smoothstep). 종류가 바뀔 땐 먼저 0으로 내린 뒤 전환.

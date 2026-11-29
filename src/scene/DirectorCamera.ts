@@ -17,6 +17,8 @@ export interface DirectorShot {
 }
 
 const CENTER = new THREE.Vector3(0, 2.0, STAGE_CZ);
+const SHOT: DirectorShot = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+const TMP_TGT = new THREE.Vector3();
 const smooth = (x: number) => {
   const c = Math.min(1, Math.max(0, x));
   return c * c * (3 - 2 * c);
@@ -24,14 +26,13 @@ const smooth = (x: number) => {
 
 function orbit(target: THREE.Vector3, azimuth: number, elevationDeg: number, dist: number): DirectorShot {
   const el = THREE.MathUtils.degToRad(elevationDeg);
-  return {
-    look: target.clone(),
-    pos: new THREE.Vector3(
-      target.x + dist * Math.sin(azimuth) * Math.cos(el),
-      target.y + dist * Math.sin(el),
-      target.z + dist * Math.cos(azimuth) * Math.cos(el)
-    ),
-  };
+  SHOT.look.copy(target);
+  SHOT.pos.set(
+    target.x + dist * Math.sin(azimuth) * Math.cos(el),
+    target.y + dist * Math.sin(el),
+    target.z + dist * Math.cos(azimuth) * Math.cos(el)
+  );
+  return SHOT;
 }
 
 const FORMATION_SHOTS: Record<FormationId, (t: number) => DirectorShot> = {
@@ -55,21 +56,21 @@ export function directorShot(
   switch (skill) {
     case 'gpdd_adagio': {
       // medium_orbit: 두 사람 사이를 중심으로 천천히 공전
-      const mid = focus.clara.clone().add(focus.prince).multiplyScalar(0.5);
-      mid.y = 2.1;
-      return orbit(mid, 0.7 * Math.sin(t * 0.25), 6, 7.5);
+      TMP_TGT.copy(focus.clara).add(focus.prince).multiplyScalar(0.5);
+      TMP_TGT.y = 2.1;
+      return orbit(TMP_TGT, 0.7 * Math.sin(t * 0.25), 6, 7.5);
     }
     case 'gpdd_prince': {
       // dynamic_tracking_low: 왕자를 낮게 따라간다
-      const tgt = focus.prince.clone();
-      tgt.y = 2.0;
-      return orbit(tgt, 0.3, 4, 7);
+      TMP_TGT.copy(focus.prince);
+      TMP_TGT.y = 2.0;
+      return orbit(TMP_TGT, 0.3, 4, 7);
     }
     case 'gpdd_fairy': {
       // medium_close: 발끝과 팔이 보이는 중간 클로즈
-      const tgt = focus.clara.clone();
-      tgt.y = 1.9;
-      return orbit(tgt, 0, 5, 5.5);
+      TMP_TGT.copy(focus.clara);
+      TMP_TGT.y = 1.9;
+      return orbit(TMP_TGT, 0, 5, 5.5);
     }
     case 'gpdd_coda':
       return orbit(CENTER, 0, 8, 17); // wide_dramatic_finale

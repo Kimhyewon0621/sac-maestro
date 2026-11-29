@@ -575,8 +575,8 @@ export function dressHumanPerformer(
       head.add(catchlight);
 
       const cheek = new THREE.Mesh(new THREE.SphereGeometry(1.75, 10, 8), blushMat);
-      cheek.position.set(side * 4.9, 3.0, 8.05);
-      cheek.scale.set(1.15, 0.72, 0.42);
+      cheek.position.set(side * 4.9, 3.0, 7.55);
+      cheek.scale.set(1.1, 0.7, 0.22);
       head.add(cheek);
     }
 

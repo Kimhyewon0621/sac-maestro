@@ -126,7 +126,7 @@ function exitTable(ctx: ChoreoCtx, t: number): ExitEntry[] {
   for (const side of [-1, 1]) {
     const ids = table.map((_, i) => i).filter((i) => table[i].side === side).sort((a, c) => prev[c].z - prev[a].z);
     ids.forEach((i, rank) => {
-      table[i].z = -3.4 - rank * 0.7;
+      table[i].z = -2.9 - rank * 0.85;
     });
   }
   exitCache.set(key, table);
@@ -157,8 +157,9 @@ function principals(
     c = block(0.15, -4.0, 0.4, 'ballet_arabesque', { partner: true });
     p = block(-0.88, -4.34, Math.atan2(c.x + 0.88, c.z + 4.34), 'ballet_glissade', { partner: true });
   } else if (skill === 'grand_fouette') {
+    const pSide = ctx.theme === 'snow' ? -1 : 1;
     c = block(0, -3.9, 0.15, 'ballet_pirouette');
-    p = block(2.6, -4.6, -0.45, 'idle');
+    p = block(pSide * 2.6, -4.6, -pSide * 0.45, 'idle');
   } else if (skill === 'grand_jete' || skill === 'kazachok_trepak') {
     const k = Math.floor(t / 4.2);
     const ph = k % 2;
@@ -211,8 +212,8 @@ function principals(
       c = block(0, -4.0, 0, 'ballet_pirouette', { seg: 94 });
       p = block(2.4, -4.4, -0.3, 'idle', { seg: 94 });
     } else {
-      c = block(0.3, -4.2, 0, 'ballet_arabesque', { seg: 100, lift: 0.55, partner: true });
-      p = block(0, -4.2, 0, 'idle', { seg: 100, partner: true });
+      c = block(-0.35, -4.2, 0, 'ballet_arabesque', { seg: 100, lift: 0.55, partner: true });
+      p = block(0.25, -4.2, 0, 'idle', { seg: 100, partner: true });
     }
   } else {
     const k = Math.floor(t / 5.8);
@@ -350,7 +351,9 @@ function corpsBlock(ctx: ChoreoCtx, skill: BalletSkillMode, t: number, i: number
       const k = Math.floor(t / 4.2);
       const ph = k % 2;
       const side = i < 2 ? -1 : 1;
-      return block((ph === 0 ? 1 : -1) * side * 4.8 + (i % 2) * 1.3, -6.2 - (i % 2) * 1.2, 0, 'ballet_grand_jete', { moveClip: 'ballet_grand_jete', seg: k * 4.2, P: 4.2 });
+      const laneZ = side < 0 ? -5.5 - (i % 2) * 0.8 : -7.1 - (i % 2) * 0.8;
+      const dir = (ph === 0 ? 1 : -1) * side;
+      return block(dir > 0 ? 3.2 : -3.8, laneZ, 0, 'ballet_grand_jete', { moveClip: 'ballet_grand_jete', seg: k * 4.2, P: 4.2 });
     }
     return wingExit(ctx, i, t);
   }
@@ -411,16 +414,16 @@ function controlPoint(A: XZ, B: XZ, side: number): XZ {
   const bulge = side !== 0 && len > 1 ? Math.min(0.12 * len, 0.7) : 0;
   const C = { x: mx + nx * 2 * bulge, z: mz + nz * 2 * bulge };
 
-  // 나무·기둥 우회: 곡선이 안전 반경을 침범하면 제어점을 중심에서 바깥 법선 방향으로 밀어낸다(최대 3회)
-  for (let pass = 0; pass < 4; pass++) {
+  // 나무·기둥 우회: 곡선이 안전 반경을 침범하면 제어점을 중심에서 바깥 법선 방향으로 밀어낸다(최대 6회)
+  for (let pass = 0; pass < 6; pass++) {
     let worst: { o: (typeof OBSTACLES)[number]; d: number; s: number; px: number; pz: number } | null = null;
     for (const o of OBSTACLES) {
-      for (let k = 1; k < 12; k++) {
-        const s = k / 12;
+      for (let k = 1; k < 16; k++) {
+        const s = k / 16;
         const px = (1 - s) * (1 - s) * A.x + 2 * s * (1 - s) * C.x + s * s * B.x;
         const pz = (1 - s) * (1 - s) * A.z + 2 * s * (1 - s) * C.z + s * s * B.z;
         const d = Math.hypot(px - o.x, pz - o.z);
-        if (d < o.r + 0.3 && (!worst || o.r - d > worst.o.r - worst.d)) worst = { o, d, s, px, pz };
+        if (d < o.r + 0.55 && (!worst || o.r - d > worst.o.r - worst.d)) worst = { o, d, s, px, pz };
       }
     }
     if (!worst) break;
@@ -434,7 +437,7 @@ function controlPoint(A: XZ, B: XZ, side: number): XZ {
       ox /= ol;
       oz /= ol;
     }
-    const need = worst.o.r + 0.3 - worst.d;
+    const need = worst.o.r + 0.55 - worst.d;
     const w = Math.max(0.1, 2 * worst.s * (1 - worst.s));
     C.x += (ox * need) / w;
     C.z += (oz * need) / w;

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import type { MocapClipId } from './MocapLibrary';
 
-/** 02_STAGE_AND_PHYSICS_CONFIG.json character_animation_constraints 기준값 */
-const TURNOUT_RAD = THREE.MathUtils.degToRad(75);
-const EPAULEMENT_RAD = THREE.MathUtils.degToRad(20);
+/** 02_STAGE_AND_PHYSICS_CONFIG.json 기준 턴아웃(모캡 관절 왜곡이 나지 않는 자연스러운 외회전 각도) */
+const TURNOUT_RAD = THREE.MathUtils.degToRad(42);
+const EPAULEMENT_RAD = THREE.MathUtils.degToRad(18);
 /** 문서 스폿팅 커브: 머리는 0.72까지 정지, 0.72~0.92에 0→360° 스냅 */
 const SPOT_HOLD = 0.72;
 const SPOT_SNAP_END = 0.92;
@@ -15,23 +15,23 @@ const NECK_LIMIT_RAD = THREE.MathUtils.degToRad(115);
  * 아래 표는 클립별로 그 자세를 얼마나 바로잡을지(0~1)다.
  */
 const TURNOUT_BY_CLIP: Record<MocapClipId, number> = {
-  idle: 1,
-  walk: 0.35,
-  run: 0.25,
-  ballet_pirouette: 0.5,
-  ballet_arabesque: 0.6,
-  ballet_alaseconde: 0.5,
-  ballet_glissade: 0.5,
-  ballet_grand_jete: 0.4,
+  idle: 0.75,
+  walk: 0,
+  run: 0,
+  ballet_pirouette: 0.25,
+  ballet_arabesque: 0.3,
+  ballet_alaseconde: 0.15,
+  ballet_glissade: 0.15,
+  ballet_grand_jete: 0.15,
 };
 const EPAULEMENT_BY_CLIP: Record<MocapClipId, number> = {
   idle: 1,
-  walk: 0.3,
+  walk: 0,
   run: 0,
   ballet_pirouette: 0,
-  ballet_arabesque: 0.5,
-  ballet_alaseconde: 0.3,
-  ballet_glissade: 0.4,
+  ballet_arabesque: 0.4,
+  ballet_alaseconde: 0.2,
+  ballet_glissade: 0.25,
   ballet_grand_jete: 0,
 };
 /** 디딤다리(바닥에 닿은 다리) 무릎 펴기 */
@@ -39,30 +39,30 @@ const STRAIGHT_KNEE_BY_CLIP: Record<MocapClipId, number> = {
   idle: 0,
   walk: 0,
   run: 0,
-  ballet_pirouette: 0.8,
-  ballet_arabesque: 0.8,
-  ballet_alaseconde: 0.8,
-  ballet_glissade: 0.8,
-  ballet_grand_jete: 0.2,
+  ballet_pirouette: 0.4,
+  ballet_arabesque: 0.4,
+  ballet_alaseconde: 0.25,
+  ballet_glissade: 0.3,
+  ballet_grand_jete: 0.1,
 };
 /** 상체 앞기울임 줄이기 */
 const TRUNK_UPRIGHT_BY_CLIP: Record<MocapClipId, number> = {
   idle: 0,
-  walk: 0.5,
-  run: 0.3,
-  ballet_pirouette: 0.5,
-  ballet_arabesque: 0.4,
-  ballet_alaseconde: 0.4,
-  ballet_glissade: 0.7,
-  ballet_grand_jete: 0.3,
+  walk: 0,
+  run: 0.2,
+  ballet_pirouette: 0.4,
+  ballet_arabesque: 0.3,
+  ballet_alaseconde: 0.3,
+  ballet_glissade: 0.4,
+  ballet_grand_jete: 0.2,
 };
 
 const BONE_NAMES = [
   'Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head',
   'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase',
   'RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase',
-  'LeftArm', 'LeftForeArm', 'LeftHand',
-  'RightArm', 'RightForeArm', 'RightHand',
+  'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand',
+  'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand',
 ] as const;
 type BoneName = (typeof BONE_NAMES)[number];
 
@@ -215,27 +215,34 @@ function weightedClip(actions: Record<MocapClipId, THREE.AnimationAction>, table
  * 폴 드 브라 기본 자세(bras bas): 팔을 몸 앞쪽 아래로 둥글게 내리고 팔꿈치를 살짝 굽힌 타원.
  * 휴지(T) 포즈에서 시작해 루트 기준 축으로 돌리므로 댄서가 어디를 보든 같은 모양이다.
  */
-const ARM_TMP = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
+const ARM_TMP = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
 
 function ovalArm(p: PoseRig, side: 1 | -1, w: number): void {
   const s = side === 1 ? 'Left' : 'Right';
+  const sh = p.bones[`${s}Shoulder` as BoneName];
   const arm = p.bones[`${s}Arm` as BoneName];
   const fore = p.bones[`${s}ForeArm` as BoneName];
   const hand = p.bones[`${s}Hand` as BoneName];
   if (!arm || !fore || !hand || w < 1e-3) return;
   const mocap = ARM_TMP;
+  if (sh) mocap[3].copy(sh.quaternion);
   mocap[0].copy(arm.quaternion);
   mocap[1].copy(fore.quaternion);
   mocap[2].copy(hand.quaternion);
 
+  if (sh) {
+    sh.quaternion.copy(p.rest[`${s}Shoulder` as BoneName]!);
+    rotateWorld(sh, AX_Z, -side * rad(14)); // 어깨선을 부드럽게 내려 옷걸이 각짐 방지
+  }
   arm.quaternion.copy(p.rest[`${s}Arm` as BoneName]!);
-  rotateWorld(arm, AX_Z, -side * rad(68)); // 수평 → 아래로
+  rotateWorld(arm, AX_Z, -side * rad(54)); // 어깨 14° + 팔 54° = 68°
   rotateWorld(arm, AX_X, -rad(20)); // 살짝 앞으로
   fore.quaternion.copy(p.rest[`${s}ForeArm` as BoneName]!);
   rotateWorld(fore, AX_X, -rad(28)); // 팔꿈치를 앞으로 굽힘
   rotateWorld(fore, AX_Z, -side * rad(12)); // 손을 몸 쪽으로 모음
   hand.quaternion.copy(p.rest[`${s}Hand` as BoneName]!);
 
+  if (sh) sh.quaternion.copy(mocap[3].slerp(sh.quaternion, w));
   arm.quaternion.copy(mocap[0].slerp(arm.quaternion, w));
   fore.quaternion.copy(mocap[1].slerp(fore.quaternion, w));
   hand.quaternion.copy(mocap[2].slerp(hand.quaternion, w));
@@ -528,7 +535,8 @@ function applyProcedural(p: PoseRig, proc: ProcParams, rootQ: THREE.Quaternion):
 function clampKnee(knee?: THREE.Object3D): void {
   if (!knee) return;
   const q = knee.quaternion;
-  const a = 2 * Math.atan2(q.x, q.w);
+  const n = Math.hypot(q.x, q.w) || 1;
+  const a = 2 * Math.atan2(q.x / n, q.w / n);
   const flex = THREE.MathUtils.clamp(wrapPi(a), 0.03, 2.6);
   knee.quaternion.set(Math.sin(flex / 2), 0, 0, Math.cos(flex / 2));
 }
@@ -589,8 +597,8 @@ function applyPoseLayerCore(
   const epAng = epSign * EPAULEMENT_RAD * epF;
   if (spine2) rotateWorld(spine2, UP, epAng);
 
-  // 6. 팔: idle·walk에서는 모캡 팔(축 늘어뜨림/흔들기) 대신 폴 드 브라 타원
-  const armW = THREE.MathUtils.clamp(wIdle + actions.walk.getEffectiveWeight(), 0, 1);
+  // 6. 팔: idle에서만 폴 드 브라 타원(walk는 waltz_step.glb 자체 발레 팔 동작 사용)
+  const armW = THREE.MathUtils.clamp(wIdle, 0, 1);
   ovalArm(p, 1, armW);
   ovalArm(p, -1, armW);
 
@@ -663,8 +671,10 @@ export function applyPoseLayer(
   proc: ProcParams | null = null
 ): void {
   applyPoseLayerCore(p, actions, epSign, dt, rootQ, proc);
-  clampKnee(p.bones.LeftLeg);
-  clampKnee(p.bones.RightLeg);
+  if ((proc && proc.w > 0.5) || actions.idle.getEffectiveWeight() > 0.5) {
+    clampKnee(p.bones.LeftLeg);
+    clampKnee(p.bones.RightLeg);
+  }
 
   if (p.blending) {
     const k = smoothstep01(p.blendT / p.blendDur);

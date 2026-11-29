@@ -24,7 +24,7 @@ const SEJONG_CAMERA_PRESETS: Record<SeatTierId, { pos: THREE.Vector3; look: THRE
   a: { pos: new THREE.Vector3(-3.2, 9.2, 20.1), look: new THREE.Vector3(0, 1.85, -4.6) },
   b: { pos: new THREE.Vector3(0, 10.6, 23.6), look: new THREE.Vector3(0, 1.75, -4.2) },
   front: { pos: new THREE.Vector3(0, 0.92, 5.15), look: new THREE.Vector3(0, 2.15, -4.6) },
-  wing: { pos: new THREE.Vector3(-7.4, 2.35, -3.2), look: new THREE.Vector3(0.4, 1.85, -5.0) },
+  wing: { pos: new THREE.Vector3(-6.4, 2.45, -1.6), look: new THREE.Vector3(0.4, 1.85, -5.2) },
 };
 
 /** 디버그: 로비 미리보기를 특정 시각부터 보기(주소에 ?t0=90). 동선·포즈 검증용 */
