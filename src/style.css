@@ -867,3 +867,111 @@ body {
     max-height: none;
   }
 }
+
+/* ───────── 리듬 모드 ───────── */
+.rhythm-hud {
+  position: fixed;
+  right: 28px;
+  top: 84px;
+  z-index: 40;
+  pointer-events: none;
+}
+.rhythm-canvas {
+  display: block;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 210, 115, 0.35);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+.rhythm-btn-start {
+  margin-left: 10px;
+  background: linear-gradient(135deg, #f7b9ce, #b8a4ff);
+  color: #1a1030;
+}
+.rhythm-btn-ghost {
+  background: transparent;
+  border: 1px solid rgba(245, 210, 115, 0.55);
+  color: var(--gold-bright, #f5d273);
+}
+.rhythm-result {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 6, 16, 0.62);
+}
+.rhythm-result-card {
+  min-width: 340px;
+  padding: 28px 36px;
+  border-radius: 18px;
+  text-align: center;
+  background: rgba(14, 16, 34, 0.94);
+  border: 1px solid rgba(245, 210, 115, 0.4);
+  color: #fff;
+}
+.rhythm-result-title { font-size: 20px; font-weight: 700; margin-top: 6px; }
+.rhythm-grade { font-size: 84px; font-weight: 900; line-height: 1.1; margin: 8px 0 0; }
+.grade-S { color: #ffe38a; }
+.grade-A { color: #8fd3ff; }
+.grade-B { color: #b8f0c0; }
+.grade-C { color: #f7b9ce; }
+.grade-D { color: #ff7a8a; }
+.rhythm-result-score { font-size: 28px; font-weight: 700; color: #f5d273; margin-bottom: 14px; }
+.rhythm-result-grid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 24px;
+  text-align: left;
+  font-size: 14px;
+  margin-bottom: 18px;
+}
+.rhythm-result-grid span { color: rgba(255, 255, 255, 0.65); }
+.rhythm-result-btns { display: flex; gap: 10px; justify-content: center; }
+
+/* 리듬 모드: 클라라 머리 위 판정 팝업 */
+.rhythm-judge {
+  position: fixed;
+  z-index: 45;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  text-align: center;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+  animation: judgePop 0.7s ease-out forwards;
+}
+.rhythm-judge b { display: block; font-size: 30px; font-weight: 800; letter-spacing: 0.04em; }
+.rhythm-judge small { display: block; font-size: 12px; color: rgba(255, 255, 255, 0.8); }
+@keyframes judgePop {
+  0% { opacity: 0; transform: translate(-50%, -60%) scale(0.7); }
+  15% { opacity: 1; transform: translate(-50%, -100%) scale(1.12); }
+  100% { opacity: 0; transform: translate(-50%, -170%) scale(1); }
+}
+
+/* 리듬 모드: 하이웨이를 상단 중앙 가로 띠로 이동 (위 .rhythm-hud 기본값 덮어씀) */
+.rhythm-hud {
+  left: 50%;
+  right: auto;
+  top: 96px;
+  transform: translateX(-50%);
+}
+
+/* 리듬 모드: 시작 카운트다운 / 난이도 선택 */
+.rhythm-countdown {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  z-index: 55;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  font-size: 150px;
+  font-weight: 900;
+  color: #ffe38a;
+  text-shadow: 0 6px 30px rgba(0, 0, 0, 0.75), 0 0 40px rgba(245, 210, 115, 0.5);
+  animation: countPop 0.9s ease-out forwards;
+}
+@keyframes countPop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(1.8); }
+  25% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0.15; transform: translate(-50%, -50%) scale(0.85); }
+}
+.rhythm-diff-grid { grid-template-columns: repeat(3, 1fr); }

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { NutcrackerActTheme } from '../data/repertoire';
-import { applyPoseLayer, beginPoseBlend, createPoseRig, pirouetteProgram, type PoseRig, type ProcKind, type ProcParams } from './BalletPose';
+import { applyPoseLayer, beginPoseBlend, createPoseRig, PIROUETTE_CYCLE, pirouetteProgram, type PoseRig, type ProcKind, type ProcParams, type ProcVariant } from './BalletPose';
 import { CORPS_SLOTS, getFrame, type ChoreoCtx } from './Choreography';
 import { jumpAt, NO_JUMP, type JumpState } from './Jump';
+import { airTime, flightY, landDuration, plieDepth, prepDuration } from './JumpPhysics';
 import { createTutuRig, updateTutu, type TutuRig } from './TutuPhysics';
 import { dressHumanPerformer } from './HumanBalletAvatar';
 import type { LoadedMocapRig, MocapClipId } from './MocapLibrary';
@@ -52,8 +53,16 @@ interface MocapDancerUnit {
   phase: number;
 }
 
+/** 리듬 모드: 플레이어가 클라라에게 시키는 동작 */
+export type PlayerActionKind = 'arabesque' | 'jump' | 'plie' | 'pirouette';
+
 export interface BalletCompanyRig {
   root: THREE.Group;
+  /** 리듬 모드 입력: 클라라가 안무 위에 이 동작을 덮어 수행(side: 아라베스크 다리 방향 ±1) */
+  playerAction: (kind: PlayerActionKind, side?: 1 | -1) => void;
+  clearPlayerAction: () => void;
+  /** 리듬 모드 피드백: 클라라에게 조명이 반짝(0..1, 판정이 좋을수록 세게). 시간이 지나면 저절로 꺼진다 */
+  pulse: (strength: number) => void;
   /** 디렉터 카메라가 따라갈 주역 위치(매 프레임 갱신) */
   focus: { clara: THREE.Vector3; prince: THREE.Vector3 };
   setTheme: (theme: NutcrackerActTheme) => void;
@@ -286,9 +295,111 @@ export function buildBalletCompany(mocap: LoadedMocapRig): BalletCompanyRig {
 
   const focus = { clara: new THREE.Vector3(), prince: new THREE.Vector3() };
 
+  // ───────── 리듬 모드: 플레이어 동작 오버레이 (클라라만, 안무 결과 위에 덮어쓴다) ─────────
+  const PLAYER_JUMP_H = 0.38; // 여성 한계 0.45m 이내
+  const PIROUETTE_SPEEDUP = 2.2; // 피루엣 사이클(3.4s)을 리듬에 맞게 ≈1.5s로 압축
+  const PLAYER_DUR: Record<PlayerActionKind, number> = {
+    arabesque: 1.0,
+    plie: 0.7,
+    jump: prepDuration(PLAYER_JUMP_H) + airTime(PLAYER_JUMP_H) + landDuration(PLAYER_JUMP_H),
+    pirouette: PIROUETTE_CYCLE / PIROUETTE_SPEEDUP,
+  };
+  let player: { kind: PlayerActionKind; t: number; side: 1 | -1 } | null = null;
+  const sstep = (x: number) => {
+    const c = clamp(x, 0, 1);
+    return c * c * (3 - 2 * c);
+  };
+
+  function applyPlayerAction(d: MocapDancerUnit, dt: number, masterTime: number): void {
+    if (!player) return;
+    player.t += dt;
+    const dur = PLAYER_DUR[player.kind];
+    if (player.t >= dur) {
+      player = null;
+      d.epSign = 1; // 클라라 기본 에폴망 방향 복귀
+      return;
+    }
+    const t = player.t;
+    // 들어갈 때 0.12초, 나갈 때 0.25초 램프
+    const w = sstep(t / 0.12) * sstep((dur - t) / 0.25);
+    d.epSign = player.side;
+    switchClip(d, 'idle', 0.15, 1, 0.2);
+    d.proc.w = w;
+
+    if (player.kind === 'pirouette') {
+      const pg = pirouetteProgram(t * PIROUETTE_SPEEDUP);
+      d.proc.kind = 'pirouette';
+      d.procParams = { kind: 'pirouette', w, t: masterTime, a: pg.a, b: pg.b, mix: pg.mix, spot: { u: pg.u, baseYaw: d.yaw } };
+      const full = Math.round(pg.angle / (Math.PI * 2)) * Math.PI * 2;
+      d.spin = full + (pg.angle - full) * w;
+      d.jumpY = 0;
+      d.jumpSpin = 0;
+    } else if (player.kind === 'arabesque') {
+      d.proc.kind = 'arabesque';
+      d.procParams = { kind: 'arabesque', w, t: masterTime, a: 'arabesque', b: 'arabesque', mix: 1 };
+      d.spin = 0;
+      d.jumpY = 0;
+      d.jumpSpin = 0;
+    } else if (player.kind === 'plie') {
+      d.proc.kind = 'jump';
+      const shape = Math.sin(Math.PI * clamp(t / dur, 0, 1));
+      d.procParams = { kind: 'jump', w, t: masterTime, a: 'jumpPrep', b: 'jumpPrep', mix: 1, depth: 0.85 * shape };
+      d.spin = 0;
+      d.jumpY = 0;
+      d.jumpSpin = 0;
+    } else {
+      // jump: JumpPhysics 그대로(준비 플리에 → 포물선 체공 → 착지 플리에)
+      const h = PLAYER_JUMP_H;
+      const prep = prepDuration(h);
+      const T = airTime(h);
+      const land = landDuration(h);
+      const dMax = plieDepth(h);
+      const air: ProcVariant = 'airTour';
+      let a: ProcVariant = 'jumpPrep';
+      let b: ProcVariant = 'jumpPrep';
+      let mix = 1;
+      let depth = dMax;
+      d.jumpY = 0;
+      d.jumpSpin = 0;
+      if (t < prep) {
+        depth = dMax * sstep(t / prep);
+      } else if (t < prep + T) {
+        const tau = t - prep;
+        d.jumpY = flightY(h, tau);
+        d.jumpSpin = Math.PI * 2 * sstep(tau / T);
+        b = air;
+        mix = sstep(tau / 0.1);
+      } else {
+        const u = (t - prep - T) / land;
+        d.jumpSpin = Math.PI * 2;
+        a = air;
+        b = 'land';
+        mix = sstep((t - prep - T) / 0.1);
+        depth = dMax * (u < 0.4 ? sstep(u / 0.4) : 1 - sstep((u - 0.4) / 0.6));
+      }
+      d.proc.kind = 'jump';
+      d.procParams = { kind: 'jump', w, t: masterTime, a, b, mix, depth };
+      d.spin = 0;
+    }
+  }
+
+  // 판정 피드백용 조명: 클라라 머리 위에서 따뜻한 빛이 번쩍 켜졌다가 사라진다
+  const pulseLight = new THREE.PointLight(0xffe7a8, 0, 7, 1.6);
+  root.add(pulseLight);
+  let pulseLevel = 0;
+
   return {
     root,
     focus,
+    pulse(strength: number) {
+      pulseLevel = Math.max(pulseLevel, clamp(strength, 0, 1));
+    },
+    playerAction(kind: PlayerActionKind, side: 1 | -1 = 1) {
+      player = { kind, t: 0, side };
+    },
+    clearPlayerAction() {
+      player = null;
+    },
     setTheme(theme: NutcrackerActTheme) {
       activeN = theme === 'snow' ? 16 : theme === 'flowers' ? 12 : legacyN;
       choreo.theme = theme;
@@ -431,7 +542,11 @@ export function buildBalletCompany(mocap: LoadedMocapRig): BalletCompanyRig {
           d.spin = 0;
         }
       }
+      applyPlayerAction(clara, dt, masterTime);
       updateAndGroundDancers(dt);
+      pulseLevel *= Math.exp(-dt * 4.5);
+      pulseLight.position.set(clara.x, clara.y + 2.6, clara.z + 1.2);
+      pulseLight.intensity = pulseLevel * 38;
     },
   };
 }

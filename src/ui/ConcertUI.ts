@@ -1,4 +1,5 @@
 import type { ChoreographyBeatCue } from '../ballet/BalletCommentary';
+import { DIFFICULTIES, DIFFICULTY_CONFIG, type Difficulty } from '../game/RhythmGame';
 import {
   CLARA_CAST,
   PRINCE_CAST,
@@ -15,6 +16,10 @@ export interface StartRequest {
   seat: SeatTierId;
   clara: string;
   prince: string;
+  /** true면 리듬게임 모드(방향키·스페이스로 클라라를 조작) */
+  rhythm?: boolean;
+  /** 리듬 모드 난이도 */
+  difficulty?: Difficulty;
 }
 
 function formatTime(sec: number): string {
@@ -30,6 +35,7 @@ export class ConcertUI {
   private selectedClara: string = CLARA_CAST[0];
   private selectedPrince: string = PRINCE_CAST[0];
   private selectedSeat: SeatTierId = 'vip';
+  private selectedDifficulty: Difficulty = 'normal';
   private activeCamera: CameraPreset = 'vip';
   private snowStormOn = false;
   private operaGlassesOn = false;
@@ -143,8 +149,20 @@ export class ConcertUI {
                 ).join('')}
               </div>
 
+              <div class="cast-select-label" style="margin-top:12px;">리듬 모드 난이도 · ${DIFFICULTY_CONFIG[this.selectedDifficulty].descKo}</div>
+              <div class="seat-tier-grid rhythm-diff-grid">
+                ${DIFFICULTIES.map(
+                  (d) => `
+                  <button class="seat-pill ${d === this.selectedDifficulty ? 'active' : ''}" data-diff="${d}">
+                    <strong>${DIFFICULTY_CONFIG[d].labelKo}</strong>
+                  </button>
+                `
+                ).join('')}
+              </div>
+
               <div class="cta-row">
                 <button class="btn-primary" id="btn-start-watch">${seatInfo.nameKo} 착석 · 공연 감상 시작</button>
+                <button class="btn-primary rhythm-btn-start" id="btn-start-rhythm">🩰 리듬 모드 · 직접 춤추기</button>
               </div>
             </div>
           </div>
@@ -204,6 +222,24 @@ export class ConcertUI {
         seat: this.selectedSeat,
         clara: this.selectedClara,
         prince: this.selectedPrince,
+      });
+    });
+
+    this.root.querySelectorAll<HTMLElement>('[data-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedDifficulty = (btn.dataset.diff as Difficulty) ?? 'normal';
+        this.renderLobby();
+      });
+    });
+
+    this.root.querySelector('#btn-start-rhythm')?.addEventListener('click', () => {
+      this.onStart?.({
+        piece: this.selectedPiece,
+        seat: this.selectedSeat,
+        clara: this.selectedClara,
+        prince: this.selectedPrince,
+        rhythm: true,
+        difficulty: this.selectedDifficulty,
       });
     });
   }

@@ -4,7 +4,9 @@ import { analyzeMidiScore, sampleBin, type ScoreAnalysis } from './audio/MidiSco
 import { OrchestraAudioEngine } from './audio/OrchestraAudioEngine';
 import { getActiveChoreographyCue } from './ballet/BalletCommentary';
 import { SEJONG_SEAT_TIERS, type RepertoirePiece, type SeatTierId, type SectionId } from './data/repertoire';
-import { buildBalletCompany, type BalletCompanyRig } from './scene/BalletCompany';
+import { DIFFICULTY_CONFIG, generateChart, RhythmGame, type Difficulty, type Lane } from './game/RhythmGame';
+import { RhythmHUD } from './game/RhythmHUD';
+import { buildBalletCompany, type BalletCompanyRig, type PlayerActionKind } from './scene/BalletCompany';
 import { buildConcertHall } from './scene/ConcertHallBuilder';
 import { validateChoreography } from './scene/Choreography';
 import { validateJumps } from './scene/Jump';
@@ -31,6 +33,24 @@ const SEJONG_CAMERA_PRESETS: Record<SeatTierId, { pos: THREE.Vector3; look: THRE
 const LOBBY_T0 = Number(new URLSearchParams(location.search).get('t0') ?? 0) || 0;
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+/** 리듬 모드 키 → 레인 */
+const KEY_TO_LANE: Record<string, Lane> = {
+  ArrowLeft: 'left',
+  ArrowDown: 'down',
+  Space: 'space',
+  ArrowUp: 'up',
+  ArrowRight: 'right',
+};
+
+/** 레인 → 클라라 동작 */
+const LANE_ACTION: Record<Lane, { kind: PlayerActionKind; side: 1 | -1 }> = {
+  left: { kind: 'arabesque', side: 1 },
+  right: { kind: 'arabesque', side: -1 },
+  up: { kind: 'jump', side: 1 },
+  down: { kind: 'plie', side: 1 },
+  space: { kind: 'pirouette', side: 1 },
+};
 
 class NutcrackerBalletApp {
   private renderer: THREE.WebGLRenderer;
@@ -73,6 +93,16 @@ class NutcrackerBalletApp {
   private curtainTarget = 0.78;
   private houseLightsBoost = 0.32;
   private midiCache = new Map<string, { buf: ArrayBuffer; analysis: ScoreAnalysis }>();
+  /** 리듬 모드 */
+  private rhythmMode = false;
+  private game: RhythmGame | null = null;
+  private rhythmHud = new RhythmHUD();
+  /** 리듬 모드 기본 카메라: 클라라를 따라가며 가까이 잡는다. 좌석을 직접 고르면 해제 */
+  private rhythmFollowCam = false;
+  private rhythmDifficulty: Difficulty = 'normal';
+  /** 시작/종료마다 증가: 카운트다운 중 로비로 나가면 이전 시작 흐름을 중단시키는 토큰 */
+  private startToken = 0;
+  private tmpProj = new THREE.Vector3();
 
   constructor() {
     const canvas = document.getElementById('stage-canvas') as HTMLCanvasElement;
@@ -118,10 +148,13 @@ class NutcrackerBalletApp {
             seat: this.cameraPreset,
             clara: this.activeCast.clara,
             prince: this.activeCast.prince,
+            rhythm: this.rhythmMode,
+            difficulty: this.rhythmDifficulty,
           });
         }
       },
       onCameraChange: (preset) => {
+        this.rhythmFollowCam = false;
         this.setDirector(false);
         this.cameraPreset = preset;
         this.camOrbitYaw = 0;
@@ -191,6 +224,13 @@ class NutcrackerBalletApp {
 
     window.addEventListener('keydown', (e) => {
       if (this.state !== 'playing' && this.state !== 'paused') return;
+      // 리듬 모드: 방향키·스페이스는 게임 입력(스크롤·박수 방지). 일시정지 중엔 무시
+      const lane = KEY_TO_LANE[e.code];
+      if (this.rhythmMode && lane) {
+        e.preventDefault();
+        if (this.state === 'playing' && !e.repeat) this.pressLane(lane);
+        return;
+      }
       if (e.code === 'Escape') {
         this.togglePause();
       } else if (e.code === 'Space' && this.state === 'playing') {
@@ -200,6 +240,7 @@ class NutcrackerBalletApp {
         e.preventDefault();
         const idx = SEJONG_SEAT_TIERS.findIndex((s) => s.id === this.cameraPreset);
         const next = SEJONG_SEAT_TIERS[(idx + 1) % SEJONG_SEAT_TIERS.length].id;
+        this.rhythmFollowCam = false;
         this.setDirector(false);
         this.cameraPreset = next;
         this.camOrbitYaw = 0;
@@ -217,8 +258,25 @@ class NutcrackerBalletApp {
     });
   }
 
+  /** 리듬 모드 입력: 판정 + 클라라가 해당 동작을 수행(헛누름도 동작은 한다) */
+  private pressLane(lane: Lane): void {
+    if (!this.game) return;
+    const result = this.game.hit(lane, this.audio.currentTime);
+    this.rhythmHud.onPress(lane, result);
+    const act = LANE_ACTION[lane];
+    this.ballet?.playerAction(act.kind, act.side);
+    if (result) this.ballet?.pulse(result.judgement === 'perfect' ? 1 : 0.5);
+  }
+
   private async startPerformance(req: StartRequest): Promise<void> {
     this.state = 'loading';
+    const token = ++this.startToken;
+    this.rhythmMode = req.rhythm === true;
+    this.rhythmDifficulty = req.difficulty ?? 'normal';
+    this.rhythmFollowCam = this.rhythmMode;
+    this.game = null;
+    this.rhythmHud.hide();
+    this.ballet?.clearPlayerAction();
     this.activePiece = req.piece;
     this.activeCast = { clara: req.clara, prince: req.prince };
     this.bowAmount = 0;
@@ -258,6 +316,19 @@ class NutcrackerBalletApp {
 
       this.ui.renderTheaterHUD(req.piece, this.cameraPreset, this.targetDuration, req.clara, req.prince);
       this.curtainTarget = 1.0;
+      if (this.rhythmMode) {
+        this.game = new RhythmGame(generateChart(cached.analysis, req.piece.id, this.rhythmDifficulty), this.rhythmDifficulty);
+        this.game.onJudge = (r) => {
+          if (r.judgement === 'miss') this.rhythmHud.onAutoMiss(r);
+        };
+        this.rhythmHud.show();
+        // 3-2-1 카운트다운: 음악은 아직 멈춘 채, 노트 띠는 이미 보여서 타이밍을 잡을 수 있다
+        const started = await this.rhythmHud.countdown(
+          (n) => (n === 0 ? this.audio.playCueResonance(1) : this.audio.playBeatTap(true, n === 1)),
+          () => token !== this.startToken
+        );
+        if (!started) return;
+      }
       this.state = 'playing';
       await this.audio.play();
     } catch (err) {
@@ -300,10 +371,33 @@ class NutcrackerBalletApp {
     this.audio.pause();
     this.audio.playConcertApplause(4.8);
     this.ui.renderCurtainCall(this.activePiece, this.activeCast.clara, this.activeCast.prince);
+    if (this.rhythmMode && this.game) {
+      this.ballet?.clearPlayerAction();
+      this.rhythmHud.showResult(this.game, `${this.activePiece.titleKo} · ${DIFFICULTY_CONFIG[this.rhythmDifficulty].labelKo}`, {
+        onRetry: () => {
+          if (this.activePiece) {
+            void this.startPerformance({
+              piece: this.activePiece,
+              seat: this.cameraPreset,
+              clara: this.activeCast.clara,
+              prince: this.activeCast.prince,
+              rhythm: true,
+              difficulty: this.rhythmDifficulty,
+            });
+          }
+        },
+        onExit: () => this.exitToLobby(),
+      });
+    }
   }
 
   private exitToLobby(): void {
+    this.startToken++;
     this.audio.stop();
+    this.rhythmHud.hide();
+    this.game = null;
+    this.rhythmMode = false;
+    this.ballet?.clearPlayerAction();
     this.state = 'lobby';
     this.targetFov = 50;
     this.hall.setActTheme('snow', this.snowStormOverride);
@@ -385,6 +479,12 @@ class NutcrackerBalletApp {
       this.bowAmount
     );
 
+    // 카운트다운 중(state==='loading')에도 노트 띠는 보여 준다
+    if (this.game && (this.state === 'playing' || this.state === 'paused' || this.state === 'loading')) {
+      if (this.state === 'playing') this.game.update(songTime);
+      this.rhythmHud.render(this.game, songTime, this.state === 'paused' ? 0 : dt);
+    }
+
     if (this.state === 'playing' && this.activeAnalysis) {
       this.ui.updateTheaterHUD(elapsedInRun, this.targetDuration, activeCue, dt);
       if (elapsedInRun >= this.targetDuration || this.audio.isFinished) {
@@ -422,6 +522,11 @@ class NutcrackerBalletApp {
       if (shot) {
         targetPos.copy(shot.pos);
         targetLook.copy(shot.look);
+      } else if (this.rhythmMode && this.rhythmFollowCam && this.ballet && this.camOrbitYaw === 0 && this.camOrbitPitch === 0) {
+        // 클라라를 화면 중앙에서 따라가는 근접 카메라(리듬 띠는 상단 중앙이라 위쪽만 쓴다)
+        const c = this.ballet.focus.clara;
+        targetPos.set(c.x, 1.9, c.z + 7.6);
+        targetLook.set(c.x, 1.7, c.z);
       } else if (this.camOrbitYaw !== 0 || this.camOrbitPitch !== 0) {
         const offset = this.tmpOff.copy(targetLook).sub(targetPos);
         offset.applyAxisAngle(Y_AXIS, this.camOrbitYaw);
@@ -435,6 +540,14 @@ class NutcrackerBalletApp {
     this.currentCamLook.lerp(targetLook, camLerp);
     this.camera.position.copy(this.currentCamPos);
     this.camera.lookAt(this.currentCamLook);
+
+    // 판정 팝업 위치: 클라라 머리 위를 화면 좌표로 투영
+    if (this.rhythmMode && this.ballet) {
+      const c = this.ballet.focus.clara;
+      this.camera.updateMatrixWorld();
+      const p = this.tmpProj.set(c.x, c.y + 2.3, c.z).project(this.camera);
+      this.rhythmHud.setPopAnchor(((p.x + 1) / 2) * window.innerWidth, ((1 - p.y) / 2) * window.innerHeight);
+    }
 
     this.renderer.render(this.scene, this.camera);
   };
